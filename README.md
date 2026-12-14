@@ -1,10 +1,23 @@
 # Barista
 
-Barista is a planned Java 25 service for running language models locally with ExpressoInference. A developer can import a GGUF model once, try it in a terminal, then point an application at the same running service. The server keeps the model in memory between requests, and each request gets a fresh inference session.
+Barista is a Java 25 service in development for running language models locally with ExpressoInference. A developer can import a GGUF model once, try it in a terminal, then point an application at the same running service. The server keeps the model in memory between requests, and each request gets a fresh inference session.
 
-**Project status.** This repository contains the approved product concept and the proposed architecture and roadmap. The CLI and server are planned for release 1.0. The first implementation milestone (B0) is to pin an engine build and reproduce a fixed-seed generation directly against it.
+**Project status.** The development build contains the CLI, local HTTP service, durable catalog and an adapter for ExpressoInference 0.2.0. Software tests exercise request handling and cleanup. Hardware, loopback transport and release qualification remain open. The pinned engine supports blocking text generation. Chat and live streaming require additional engine capabilities. [Implementation status](docs/implementation-status.md)
 
-## Planned CLI workflow
+## Build and verify
+
+Use JDK 25 and the Maven wrapper. The default build runs software tests using isolated temporary stores. The engine build requires the verified release bundles in the local Maven repository.
+
+```sh
+./mvnw clean verify
+./mvnw -Pengine clean verify
+python3 scripts/package.py
+bin/barista --help
+```
+
+For runtime configuration, a disposable service walkthrough and the real-engine qualification commands, see the [CLI reference](docs/cli.md) and [engine compatibility table](docs/engine-compatibility.md).
+
+## Target CLI workflow
 
 Start the service in one terminal. It listens on the loopback interface and stays running when a client exits.
 
