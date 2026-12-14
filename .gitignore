@@ -2,3 +2,5 @@ target/
 .DS_Store
 *.gguf
 *.bundle
+.barista/
+__pycache__/

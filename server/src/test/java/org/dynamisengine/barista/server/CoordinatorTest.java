@@ -66,6 +66,17 @@ class CoordinatorTest {
         assertThrows(IllegalStateException.class,queue::close);
         queue = null;
     }
+    @Test void unloadFailureCompletesDrainWithErrorAndRetainsReservation() throws Exception {
+        submit("a","one").result.get(2,TimeUnit.SECONDS);
+        e.failUnload=true;
+        var stopped=queue.stop("a");
+        assertThrows(ExecutionException.class,()->stopped.get(2,TimeUnit.SECONDS));
+        assertEquals(false,queue.status().get("ready"));
+        assertEquals(100L,queue.status().get("reserved_peak_bytes"));
+        assertThrows(Problem.class,()->submit("b","two"));
+        assertThrows(IllegalStateException.class,queue::close);
+        queue=null;
+    }
     @Test void fifoPinSurvivesReplacementAndDrain() throws Exception {
         e.waitForCancel = true;
         var first = submit("a","one");

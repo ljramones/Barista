@@ -105,7 +105,8 @@ public final class BaristaClient implements AutoCloseable {
         for (int b; (b = buffered.read()) != -1;) {
             if (++received > RESPONSE_LIMIT) throw new Failure(5, "Stream exceeded output limit");
             if (b != '\n') { line.write(b); continue; }
-            String event = line.toString(StandardCharsets.UTF_8).stripTrailing();
+            String event = StandardCharsets.UTF_8.newDecoder()
+                .decode(java.nio.ByteBuffer.wrap(line.toByteArray())).toString().stripTrailing();
             line.reset();
             if (event.isEmpty() || event.startsWith(":")) continue;
             if (!event.startsWith("data: ")) throw new Failure(5, "Invalid stream event");

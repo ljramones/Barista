@@ -35,6 +35,12 @@ public final class MetalEngine implements Engine {
             return HexFormat.of().formatHex(in.getMessageDigest().digest());
         }
     }
+    static String tokenDigest(int[] ids) {
+        var bytes = java.nio.ByteBuffer.allocate(ids.length * Integer.BYTES);
+        for (int token : ids) bytes.putInt(token);
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes.array())); }
+        catch (NoSuchAlgorithmException e) { throw new AssertionError(e); }
+    }
     public String build() { return "expresso-inference:0.2.0"; }
     public Set<String> capabilities() { return peak == 0 ? Set.of() : Set.of("text"); }
     public Profile inspect(Path path, String digest) {
@@ -42,12 +48,12 @@ public final class MetalEngine implements Engine {
         if (peak == 0) throw Problem.unsupported("Measured model memory profile");
         return new Profile(digest, REV, peak);
     }
-    static LlamaModel openDefault(Path path, int capacity) throws IOException {
-        return LlamaModel.open(path, capacity, LlamaModel.NumericMode.DEFAULT);
+    static LlamaModel openModel(Path path, int capacity, LlamaModel.NumericMode mode) throws IOException {
+        return LlamaModel.open(path, capacity, mode);
     }
     public Loaded open(Path path, Profile profile) throws Exception {
         if (!inspect(path, profile.digest()).equals(profile)) throw Problem.invalid("Serving profile changed; reimport required");
-        var model = openDefault(path, CAPACITY);
+        var model = openModel(path, CAPACITY, LlamaModel.NumericMode.DEFAULT);
         return new Loaded() {
             public Session session() {
                 var handle = model.session();
@@ -69,7 +75,7 @@ public final class MetalEngine implements Engine {
                         return new Result(model.tokenizer().decode(visible, false), end ? "stop" : "length",
                             tokens.length, ids.length, Map.of("engine", build(), "engine_sha256", JAR,
                                 "model_sha256", MODEL, "numeric_mode", model.numericMode().name(), "seed", input.seed(),
-                                "temperature", input.temperature(), "max_tokens", input.maxTokens(), "profile", REV));
+                                "temperature", input.temperature(), "max_tokens", input.maxTokens(), "profile", REV, "output_token_sha256", tokenDigest(ids)));
                     }
                     public void close() { handle.close(); }
                 };

@@ -37,6 +37,7 @@ public final class Coordinator implements AutoCloseable {
         private void emit(String text) {
             if (cancelled.get()) throw cancelled();
             if (firstOutput == 0) firstOutput = System.nanoTime();
+            if (text.length() > 4 * 1024 * 1024) throw new Problem("output_limit", "Output exceeds byte limit");
             emittedBytes += text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
             if (emittedBytes > 4 * 1024 * 1024L) {
                 cancelled.set(true);
@@ -122,8 +123,9 @@ public final class Coordinator implements AutoCloseable {
         cancellations++;
         if (queue.remove(job)) {
             queuedBytes -= job.bytes;
-            job.pin.close();
-            finish(job, null, reason);
+            Throwable outcome = reason;
+            try { job.pin.close(); } catch (RuntimeException failedRelease) { outcome = failedRelease; }
+            finish(job, null, outcome);
         } else job.state = "cancelling";
         notifyAll();
     }
@@ -227,8 +229,15 @@ public final class Coordinator implements AutoCloseable {
             job.state = "releasing";
             try { if (session != null) session.close(); }
             catch (Throwable e) { fence(); failure = new Problem("unavailable", "Session release failed"); }
+            if (ready && failure != null && !(failure instanceof Problem) && loaded != null) {
+                try { unload(); }
+                catch (Exception closeFailure) { fence(); failure = new Problem("unavailable", "Model release failed"); }
+            }
             synchronized (this) {
-                if (ready && job.pin != resident) job.pin.close();
+                if (ready && job.pin != resident) {
+                    try { job.pin.close(); }
+                    catch (RuntimeException releaseFailure) { fence(); failure = releaseFailure; }
+                }
                 lastQueueNanos = job.started - job.accepted;
                 lastFirstOutputNanos = job.firstOutput == 0 ? 0 : job.firstOutput - job.accepted;
                 finish(job, result, failure);

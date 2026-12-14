@@ -99,7 +99,12 @@ final class Service implements HttpHandler {
         if (method.equals("GET")) {
             switch (local) {
                 case "/models" -> { json(x, 200, catalog.list()); return; }
-                case "/status", "/metrics" -> { json(x, 200, coordinator.status()); return; }
+                case "/metrics" -> { json(x, 200, coordinator.status()); return; }
+                case "/status" -> {
+                    var state = new LinkedHashMap<>(coordinator.status());
+                    state.put("recovered_unreferenced_files", catalog.recoveredOrphans().size());
+                    json(x, 200, state); return;
+                }
             }
         }
         if (local.equals("/imports") && method.equals("POST")) {

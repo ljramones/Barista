@@ -11,7 +11,7 @@ public final class DirectReference {
         Path path = Path.of(args[0]);
         MetalEngine.verifyJar();
         if (!MetalEngine.MODEL.equals(MetalEngine.digest(path))) throw new IllegalArgumentException("Model digest mismatch");
-        try (var model = MetalEngine.openDefault(path, MetalEngine.CAPACITY)) {
+        try (var model = MetalEngine.openModel(path, MetalEngine.CAPACITY, LlamaModel.NumericMode.DEFAULT)) {
             int idle = model.kvUsage().usedPages();
             var wrongThread = new FutureTask<>(() -> {
                 try (var unexpected = model.session()) { throw new AssertionError("Foreign session accepted"); }
@@ -39,6 +39,13 @@ public final class DirectReference {
             }
             System.out.println("model=" + MetalEngine.MODEL + " engine=" + MetalEngine.JAR + " mode=" + model.numericMode());
             System.out.println("seed=401 temperature=0.7 prompt_ids=" + Arrays.toString(prompt) + " token_ids=" + Arrays.toString(reference));
+            System.out.println("output_token_sha256=" + MetalEngine.tokenDigest(reference));
+            boolean ended = LlamaModel.isEndOfGeneration(reference[reference.length - 1]);
+            int[] visible = ended ? Arrays.copyOf(reference, reference.length - 1) : reference;
+            System.out.println("text_hex=" + java.util.HexFormat.of().formatHex(model.tokenizer().decode(visible, false)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            System.out.println("finish=" + (ended ? "stop" : "length") + " input=" + prompt.length + " output=" + reference.length);
+            if (model.kvUsage().usedPages() != idle) throw new AssertionError("Full-context KV release failed");
             System.out.println("idle_pages=" + idle + " released_pages_in_use=" + model.kvUsage().usedPages());
         }
         System.out.println("model_close=confirmed");

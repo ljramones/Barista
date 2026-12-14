@@ -2,6 +2,7 @@
 """Run the 0.2.0 direct reference under the existing Dynamis hardware lock."""
 import argparse
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,8 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("model", type=Path)
 parser.add_argument("--output", type=Path, default=root / "target" / "qualification")
+parser.add_argument("--fixtures", type=Path, help="Also run the four frozen logit comparisons")
+parser.add_argument("--package", type=Path, help="Also run B1/B2 with this distribution in a disposable store")
 args = parser.parse_args()
 args.output.mkdir(exist_ok=True, parents=True)
 if not (root / "server/target/dependency/expresso-inference-0.2.0.jar").is_file():
@@ -31,6 +34,11 @@ with os.fdopen(fd, "rb") as lock:
     cpu = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True)
     if cpu.stdout.strip() != "Apple M4 Max":
         sys.exit("Hardware gate pending: cannot verify Apple M4 Max on this host")
+    runtime = root / "server/target/dependency"
+    for line in (root / "scripts/engine-jars.sha256").read_text().splitlines():
+        digest, name = line.split()
+        if hashlib.sha256((runtime / name).read_bytes()).hexdigest() != digest:
+            sys.exit(f"Runtime digest mismatch: {name}")
     receipt = args.output / "direct.txt"
     cmd = ["/usr/bin/time", "-l", "java", "--enable-native-access=ALL-UNNAMED",
            "-cp", str(root / "server/target/dependency/*"),
@@ -52,3 +60,21 @@ with os.fdopen(fd, "rb") as lock:
                    f"peakBytes={2 * int(peak[1])}\n")
     tmp.replace(profile)
     print(f"Reference passed. Evidence {receipt}. Measured profile {profile}.")
+
+    if args.fixtures:
+        fixtures = args.fixtures.resolve()
+        for line in (root / "scripts/frozen-captures.sha256").read_text().splitlines():
+            digest, name = line.split()
+            if hashlib.sha256((fixtures / name).read_bytes()).hexdigest() != digest:
+                sys.exit(f"Frozen input digest mismatch: {name}")
+        classes = args.output / "capture-classes"
+        classes.mkdir(exist_ok=True)
+        subprocess.run(["javac", "-cp", str(runtime / "*"), "-d", str(classes),
+                        root / "scripts/qualification/FrozenCaptures.java"], check=True)
+        with (args.output / "frozen-captures.txt").open("w") as results:
+            subprocess.run(["java", "--enable-native-access=ALL-UNNAMED", "-cp", f"{classes}:{runtime}/*",
+                            "org.dynamisengine.barista.expresso.metal.FrozenCaptures", args.model, fixtures],
+                           stdout=results, stderr=subprocess.STDOUT, check=True)
+    if args.package:
+        from qualification.service_check import run_service_checks
+        run_service_checks(args.package, args.model, profile, output, args.output)

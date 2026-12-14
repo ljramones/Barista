@@ -20,7 +20,9 @@ public final class Wire {
         if (data.length > limit) throw new SizeLimit();
         return data;
     }
-    public static final class SizeLimit extends IOException {}
+    public static final class SizeLimit extends IOException {
+        public SizeLimit() { super("Payload exceeds its configured size limit"); }
+    }
     public record Discovery(int version, int port, String instance) {}
     public static Path home() {
         String value = System.getenv("BARISTA_HOME");

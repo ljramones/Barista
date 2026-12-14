@@ -50,9 +50,12 @@ class CatalogTest {
             assertThrows(java.nio.channels.OverlappingFileLockException.class,()->new Catalog(dir,100,0));
         }
         Files.writeString(dir.resolve("staging/upload-abandoned.part"),"partial");
+        Files.writeString(dir.resolve("objects/unreferenced"),"keep for review");
         try(var reopened=new Catalog(dir,100,100,()->100L)) {
             assertThrows(Problem.class,()->put(reopened,"new"));
             assertFalse(Files.exists(dir.resolve("staging/upload-abandoned.part")));
+            assertEquals(List.of("unreferenced"),reopened.recoveredOrphans());
+            assertTrue(Files.exists(dir.resolve("objects/unreferenced")));
             try(var pin=reopened.pin("alias")) { assertEquals("old",Files.readString(pin.path())); }
         }
     }

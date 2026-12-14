@@ -10,7 +10,7 @@ All entries below apply to the exact JAR above. Public symbols were inspected wi
 | --- | --- | --- |
 | Inspect and estimate | No public combined inspection or peak estimate for an unopened model | Barista verifies one exact digest. Import requires a measured launch profile. ExpressoInference owns broader inspection and conservative peak estimates. |
 | Load | `LlamaModel.open(Path,int,NumericMode)` on the owner platform thread | The adapter selects DEFAULT with 4,224 positions. Hardware opening is a B0 gate. |
-| Prepare raw input | `model.tokenizer().encode(text,true,false)`, on owner | Direct and served paths share BOS and literal special-token handling. The engine owns the tokenizer. |
+| Prepare raw input | `model.tokenizer().encode(text,true,false)`, on owner | The real release tokenizer round-tripped the B2 prompt and returned five tokens including BOS. Direct and served paths share BOS and literal special-token handling. The engine owns the tokenizer. |
 | Prepare chat | No public metadata-driven chat renderer | ExpressoInference needs to render messages using the model template, report its revision and return exact input tokens. Barista rejects chat on 0.2.0. |
 | Reserve | `capacity()` and fixed-capacity `Session.generate` preflight, on owner | Barista checks input plus output before generation. The released session lacks the development version’s `admit(int)` and typed page refusal. DirectReference exercises fixed-context overflow and unchanged position. Dynamic KV admission remains upstream. |
 | Generate | `Session.generate(int[],int,double,long,int...)` on owner | Complete token array, temperature, seed and engine end-token handling. `LlamaTokenizer.decode` supplies final text. B2 requires served/direct parity on hardware. |
@@ -20,3 +20,12 @@ All entries below apply to the exact JAR above. Public symbols were inspected wi
 | Release | `Session.close()`, `LlamaModel.close()`, `kvUsage()` on owner | DirectReference checks idle page count and closure. Coordinator tests hold the slot during delayed close and fence execution on failure. Real release after cancellation remains open. |
 
 The approved Llama 3.1 8B Instruct Q4_K_M SHA-256 is `667b0c1932bc6ffc593ed1d03f895bf2dc8dc6df21db3042284a6f4416b06a29`. Run `python3 scripts/qualify-engine.py "$GGUF"` on the qualified M4 Max. It acquires the shared lock without waiting and records the direct result and measured profile under `target/qualification/`. Only a successful run writes a new profile. The 0.2.0 source checkout, the previously frozen captures and the upstream release reports provide comparison inputs. Barista’s phase evidence records its own runs.
+
+The hardware command also accepts `--fixtures "$FIXTURES"` for the four immutable logit captures and `--package "$ZIP"` for the disposable server and CLI sequence. `scripts/engine-jars.sha256` pins the seven release runtime JARs. `scripts/frozen-captures.sha256` pins the two token ledgers and 28 position files. Verify the CPU-only tokenizer separately with the engine build in place:
+
+```sh
+java --enable-native-access=ALL-UNNAMED -cp 'server/target/dependency/*' \
+  scripts/qualification/TokenizerCheck.java "$GGUF"
+```
+
+On a newer qualified engine, the recheck order is direct reference, raw service parity, streaming and cancellation, frozen captures, and the matched performance campaign. The Phase 5b server handoff and proposed Q6 target remain cross-project decisions.

@@ -25,6 +25,7 @@ public final class Catalog implements Models, AutoCloseable {
     private final LongSupplier free;
     private Snapshot snapshot;
     private boolean uncertain;
+    private Set<String> recoveredOrphans = Set.of();
 
     public Catalog(Path home, long maxImport, long reserve) throws IOException {
         this(home, maxImport, reserve, () -> home.toFile().getUsableSpace());
@@ -72,6 +73,13 @@ public final class Catalog implements Models, AutoCloseable {
         try (var files = Files.newDirectoryStream(staging, "upload-*.part")) {
             for (Path path : files) Files.delete(path);
         }
+        try (var files = Files.list(objects)) {
+            recoveredOrphans = new TreeSet<>(files.map(p -> p.getFileName().toString())
+                .filter(n -> !verified.contains(n)).toList());
+        }
+        try (var files = Files.newDirectoryStream(home, "catalog-*.tmp")) {
+            for (Path path : files) Files.delete(path);
+        }
         return state;
     }
     private static void verifyObject(Path path, String expected) throws IOException {
@@ -90,6 +98,7 @@ public final class Catalog implements Models, AutoCloseable {
         if (alias == null || !alias.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,95}"))
             throw Problem.invalid("Invalid model alias");
     }
+    public synchronized List<String> recoveredOrphans() { return List.copyOf(recoveredOrphans); }
     public synchronized List<Revision> list() {
         healthy();
         return snapshot.aliases.values().stream().sorted(Comparator.comparing(Revision::alias)).toList();
@@ -122,6 +131,7 @@ public final class Catalog implements Models, AutoCloseable {
                     var aliases = new HashMap<>(snapshot.aliases);
                     aliases.put(alias, rev);
                     publish(new Snapshot(1, rev.version(), aliases));
+                    recoveredOrphans.remove(digest);
                     if (before != null) reclaim(before.profile().digest());
                     return rev;
                 }

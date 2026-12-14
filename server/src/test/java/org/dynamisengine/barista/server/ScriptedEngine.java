@@ -11,7 +11,7 @@ final class ScriptedEngine implements Engine {
     final CountDownLatch generating = new CountDownLatch(1), releasing = new CountDownLatch(1);
     volatile boolean waitForCancel, delayClose, failClose, failLoad, silentPrefill, completeAtCancellation;
     volatile int extraChunks;
-    volatile boolean holdLoad;
+    volatile boolean holdLoad, failUnload;
     final CountDownLatch loading = new CountDownLatch(1), allowLoad = new CountDownLatch(1);
     final CountDownLatch writerEntered = new CountDownLatch(1);
     final CountDownLatch allowClose = new CountDownLatch(1);
@@ -63,7 +63,7 @@ final class ScriptedEngine implements Engine {
                     }
                 };
             }
-            public void close() { owner(); events.add("unload"); }
+            public void close() { owner(); events.add("unload"); if (failUnload) throw new IOExceptionForTest(); }
         };
     }
     private static final class IOExceptionForTest extends RuntimeException {}
