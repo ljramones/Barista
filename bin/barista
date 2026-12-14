@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+module=cli
+main=org.dynamisengine.barista.cli.Main
+if [ "${1:-}" = serve ]; then
+    shift
+    case "${1:-}" in -h|--help) echo 'Usage: barista serve'; exit 0;; esac
+    module=server
+    main=org.dynamisengine.barista.server.Main
+fi
+if [ -d "$root/lib/$module" ]; then
+    cp="$root/lib/$module/*"
+elif [ -f "$root/$module/target/$module-0.1.0-SNAPSHOT.jar" ]; then
+    cp="$root/$module/target/$module-0.1.0-SNAPSHOT.jar:$root/$module/target/dependency/*"
+else
+    echo "Build Barista with ./mvnw clean verify first." >&2
+    exit 3
+fi
+java_cmd=java
+if [ -n "${JAVA_HOME:-}" ]; then java_cmd="$JAVA_HOME/bin/java"; fi
+if [ "$module" = server ]; then
+    exec "$java_cmd" --enable-native-access=ALL-UNNAMED -cp "$cp" "$main" "$@"
+fi
+exec "$java_cmd" -cp "$cp" "$main" "$@"

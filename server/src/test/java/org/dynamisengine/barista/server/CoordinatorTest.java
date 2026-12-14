@@ -93,6 +93,41 @@ class CoordinatorTest {
         assertEquals(1L,queue.status().get("sessions"));
         queue.cancel(a.id,a.caller,false);
     }
+    @Test void disconnectDuringSharedLoadKeepsWeightsForTheNextClient() throws Exception {
+        e.holdLoad=true;
+        var first=submit("a","first");
+        assertTrue(e.loading.await(2,TimeUnit.SECONDS));
+        var next=submit("a","second");
+        queue.disconnected(first);
+        e.allowLoad.countDown();
+        assertThrows(ExecutionException.class,()->first.result.get(2,TimeUnit.SECONDS));
+        assertEquals("second",next.result.get(2,TimeUnit.SECONDS).text());
+        assertEquals(1L,queue.status().get("model_loads"));
+        assertEquals(1L,queue.status().get("sessions"));
+    }
+    @Test void finalTokenCanWinCancellationWhileDeliveryIsInterrupted() throws Exception {
+        e.waitForCancel=true; e.completeAtCancellation=true;
+        var first=submit("a","final");
+        assertTrue(e.generating.await(2,TimeUnit.SECONDS));
+        queue.disconnected(first);
+        queue.delivered(first,false);
+        assertEquals("final",first.result.get(2,TimeUnit.SECONDS).text());
+        assertEquals(Map.of("delivery","interrupted","execution","succeeded"),queue.inspect(first.id,first.caller,false));
+        assertEquals(1,e.events.stream().filter("release"::equals).count());
+    }
+    @Test void idleExpiryUnloadsAndMemoryRefusalPrecedesLoad() throws Exception {
+        queue.close();
+        queue=new Coordinator(catalog,e,new Coordinator.Limits(2,256,99,Duration.ofSeconds(1),Duration.ofSeconds(5),Duration.ofMillis(10)));
+        assertEquals("busy",assertThrows(Problem.class,()->submit("a","too large")).code());
+        assertTrue(e.events.isEmpty());
+        queue.close();
+        queue=new Coordinator(catalog,e,new Coordinator.Limits(2,256,100,Duration.ofSeconds(1),Duration.ofSeconds(5),Duration.ofMillis(10)));
+        submit("a","ok").result.get(2,TimeUnit.SECONDS);
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+        while(!queue.status().get("resident").equals("") && System.nanoTime()<until) Thread.sleep(5);
+        assertEquals("",queue.status().get("resident"));
+        assertEquals(2,catalog.list().size());
+    }
     @Test void loadFailureIsVisibleAndNextRequestRuns() throws Exception {
         e.failLoad=true;
         var first = submit("a","one");

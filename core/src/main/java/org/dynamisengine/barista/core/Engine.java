@@ -16,7 +16,27 @@ public interface Engine {
         }
     }
     record Message(String role, String content) {}
-    record Input(String prompt, List<Message> messages, int maxTokens, long seed, double temperature, boolean stream) {
+    record Sampling(Double topP, Integer topK, List<String> stops, Map<Integer, Double> logitBias) {
+        public Sampling {
+            stops = List.copyOf(stops);
+            logitBias = Map.copyOf(logitBias);
+            if (topP != null && (!Double.isFinite(topP) || topP <= 0 || topP > 1) ||
+                topK != null && topK < 1 || stops.size() > 4 || stops.stream().anyMatch(String::isEmpty) ||
+                logitBias.entrySet().stream().anyMatch(entry -> entry.getKey() < 0 || !Double.isFinite(entry.getValue()) || Math.abs(entry.getValue()) > 100))
+                throw Problem.invalid("Invalid sampling settings");
+        }
+        public static Sampling defaults() { return new Sampling(null, null, List.of(), Map.of()); }
+        void requireSupport(Set<String> available) {
+            if (topP != null && !available.contains("top_p")) throw Problem.unsupported("top_p");
+            if (topK != null && !available.contains("top_k")) throw Problem.unsupported("top_k");
+            if (!stops.isEmpty() && !available.contains("stop")) throw Problem.unsupported("stop");
+            if (!logitBias.isEmpty() && !available.contains("logit_bias")) throw Problem.unsupported("logit_bias");
+        }
+    }
+    record Input(String prompt, List<Message> messages, int maxTokens, long seed, double temperature, boolean stream, Sampling sampling) {
+        public Input(String prompt, List<Message> messages, int maxTokens, long seed, double temperature, boolean stream) {
+            this(prompt, messages, maxTokens, seed, temperature, stream, Sampling.defaults());
+        }
         public Input {
             messages = List.copyOf(messages);
             if ((prompt == null) == messages.isEmpty()) throw Problem.invalid("Supply a prompt or chat messages");

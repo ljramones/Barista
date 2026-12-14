@@ -9,7 +9,11 @@ import java.util.function.*;
 final class ScriptedEngine implements Engine {
     final List<String> events = new CopyOnWriteArrayList<>();
     final CountDownLatch generating = new CountDownLatch(1), releasing = new CountDownLatch(1);
-    volatile boolean waitForCancel, delayClose, failClose, failLoad;
+    volatile boolean waitForCancel, delayClose, failClose, failLoad, silentPrefill, completeAtCancellation;
+    volatile int extraChunks;
+    volatile boolean holdLoad;
+    final CountDownLatch loading = new CountDownLatch(1), allowLoad = new CountDownLatch(1);
+    final CountDownLatch writerEntered = new CountDownLatch(1);
     final CountDownLatch allowClose = new CountDownLatch(1);
     private Thread owner;
     public String build() { return "test-only"; }
@@ -25,6 +29,8 @@ final class ScriptedEngine implements Engine {
     public Loaded open(Path p, Profile profile) throws Exception {
         owner();
         events.add("load:" + Files.readString(p));
+        loading.countDown();
+        if (holdLoad && !allowLoad.await(2,TimeUnit.SECONDS)) throw new AssertionError("Load timeout");
         if (failLoad) throw new IllegalStateException("Load failure");
         return new Loaded() {
             public Session session() {
@@ -36,13 +42,17 @@ final class ScriptedEngine implements Engine {
                         owner();
                         String content = input.chat() ? input.messages().getLast().content() : input.prompt();
                         events.add("run:" + content);
-                        text.accept(content);
+                        if (!silentPrefill) text.accept(content);
+                        if (extraChunks > 0) {
+                            if (!writerEntered.await(2, TimeUnit.SECONDS)) throw new AssertionError("Writer did not start");
+                            for (int n = 0; n < extraChunks; n++) text.accept("x");
+                        }
                         generating.countDown();
                         if (waitForCancel) {
                             for (int i=0; i<5000 && !cancel.getAsBoolean(); i++) Thread.sleep(1);
                             if (!cancel.getAsBoolean()) throw new AssertionError("Cancellation did not reach owner");
                             waitForCancel = false;
-                            throw new Problem("cancelled", "Request cancelled");
+                            if (!completeAtCancellation) throw new Problem("cancelled", "Request cancelled");
                         }
                         return new Result(content,"stop",2,1,Map.of("engine",build(),"seed",input.seed()));
                     }

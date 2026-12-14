@@ -24,7 +24,8 @@ public final class Coordinator implements AutoCloseable {
         private final Models.Pin pin;
         private final Engine.Input input;
         private final long bytes, accepted = System.nanoTime();
-        private volatile long started;
+        private volatile long started, firstOutput;
+        private long emittedBytes;
         private volatile String state = "queued", delivery = "pending";
         private Job(UUID id, String caller, Models.Pin pin, Engine.Input input, long bytes) {
             this.id = id; this.caller = caller; this.pin = pin; this.input = input; this.bytes = bytes;
@@ -35,6 +36,12 @@ public final class Coordinator implements AutoCloseable {
         public void delivered(boolean success) { delivery = success ? "complete" : "interrupted"; }
         private void emit(String text) {
             if (cancelled.get()) throw cancelled();
+            if (firstOutput == 0) firstOutput = System.nanoTime();
+            emittedBytes += text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            if (emittedBytes > 4 * 1024 * 1024L) {
+                cancelled.set(true);
+                throw new Problem("output_limit", "Output exceeds byte limit");
+            }
             if (input.stream() && !deltas.offer(text)) {
                 cancelled.set(true);
                 throw new Problem("slow_reader", "Output buffer full");
@@ -55,6 +62,7 @@ public final class Coordinator implements AutoCloseable {
     private Job active;
     private long queuedBytes, loads, sessions, refused, cancellations, idleSince;
     private double lastRate;
+    private long lastQueueNanos, lastLoadNanos, lastFirstOutputNanos, lastDeliveryNanos;
     private volatile Models.Pin resident;
     private Engine.Loaded loaded;
     private volatile boolean ready = true, closing;
@@ -65,6 +73,8 @@ public final class Coordinator implements AutoCloseable {
     }
     public synchronized Job submit(UUID id, String caller, String alias, Engine.Input input, int bytes) {
         if (closing || !ready) throw new Problem("unavailable", "Engine unavailable");
+        input.sampling().requireSupport(engine.capabilities());
+        if (!input.chat() && !engine.capabilities().contains("text")) throw Problem.unsupported("Text generation");
         if (input.chat() && !engine.capabilities().contains("chat")) throw Problem.unsupported("Chat");
         if (input.stream() && !engine.capabilities().contains("stream")) throw Problem.unsupported("Streaming");
         if (find(id) != null || history.containsKey(id)) throw new Problem("conflict", "Duplicate request ID");
@@ -97,11 +107,14 @@ public final class Coordinator implements AutoCloseable {
     }
     public synchronized void delivered(Job job, boolean success) {
         job.delivered(success);
+        lastDeliveryNanos = System.nanoTime() - job.accepted;
         history.computeIfPresent(job.id, (k,v) -> new Finished(v.caller, v.state, job.delivery, v.closed));
     }
     public synchronized void cancel(UUID id, String caller, boolean operator) {
         inspect(id, caller, operator);
         Job job = find(id);
+        if (job != null && job == active && job.state.equals("running") && !engine.capabilities().contains("cancel"))
+            throw Problem.unsupported("Active generation cancellation");
         if (job != null) cancel(job, Job.cancelled());
     }
     private void cancel(Job job, Problem reason) {
@@ -114,6 +127,9 @@ public final class Coordinator implements AutoCloseable {
         } else job.state = "cancelling";
         notifyAll();
     }
+    public synchronized void disconnected(Job job) {
+        if (find(job.id) == job) cancel(job, Job.cancelled());
+    }
     public synchronized CompletableFuture<Void> stop(String alias) {
         if (!ready || closing) throw new Problem("unavailable", "Engine unavailable");
         try (var pin = models.pin(alias)) {
@@ -125,6 +141,9 @@ public final class Coordinator implements AutoCloseable {
     public synchronized Map<String,Object> status() {
         var pin = resident;
         return Map.ofEntries(Map.entry("ready", ready && !closing), Map.entry("live", true),
+            Map.entry("execution_ready", ready && !closing && engine.capabilities().contains("text")),
+            Map.entry("last_queue_ns", lastQueueNanos), Map.entry("last_load_ns", lastLoadNanos),
+            Map.entry("last_first_output_ns", lastFirstOutputNanos), Map.entry("last_end_to_end_ns", lastDeliveryNanos),
             Map.entry("engine", engine.build()), Map.entry("capabilities", engine.capabilities()),
             Map.entry("resident", pin == null ? "" : pin.revision().profile().digest()),
             Map.entry("active", active == null ? "" : active.id.toString()), Map.entry("queue_depth", queue.size()),
@@ -187,9 +206,10 @@ public final class Coordinator implements AutoCloseable {
         try {
             if (resident == null || !resident.revision().profile().equals(job.revision.profile())) {
                 try { unload(); } catch (Exception e) { fence(); throw e; }
+                long loadStart = System.nanoTime();
                 loaded = engine.open(job.pin.path(), job.revision.profile());
                 resident = job.pin;
-                synchronized (this) { loads++; }
+                synchronized (this) { loads++; lastLoadNanos = System.nanoTime() - loadStart; }
             }
             if (job.cancelled.get()) throw Job.cancelled();
             session = loaded.session();
@@ -199,6 +219,8 @@ public final class Coordinator implements AutoCloseable {
             job.state = "running"; job.prepared.complete(null);
             long start = System.nanoTime();
             result = session.generate(job.cancelled::get, job::emit);
+            if (result.text().length() > 4 * 1024 * 1024 || result.text().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 4 * 1024 * 1024)
+                throw new Problem("output_limit", "Output exceeds byte limit");
             synchronized (this) { lastRate = result.outputTokens() * 1e9 / Math.max(1, System.nanoTime() - start); }
         } catch (Throwable e) { failure = e; }
         finally {
@@ -207,6 +229,8 @@ public final class Coordinator implements AutoCloseable {
             catch (Throwable e) { fence(); failure = new Problem("unavailable", "Session release failed"); }
             synchronized (this) {
                 if (ready && job.pin != resident) job.pin.close();
+                lastQueueNanos = job.started - job.accepted;
+                lastFirstOutputNanos = job.firstOutput == 0 ? 0 : job.firstOutput - job.accepted;
                 finish(job, result, failure);
                 active = null;
                 idleSince = System.nanoTime();
