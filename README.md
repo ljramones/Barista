@@ -1,1 +1,48 @@
 # Barista
+
+Barista is a planned Java 25 service for running language models locally with ExpressoInference. A developer can import a GGUF model once, try it in a terminal, then point an application at the same running service. The server keeps the model in memory between requests, and each request gets a fresh inference session.
+
+**Project status.** This repository contains the approved product concept and the proposed architecture and roadmap. The CLI and server are planned for release 1.0. The first implementation milestone (B0) is to pin an engine build and reproduce a fixed-seed generation directly against it.
+
+## Planned CLI workflow
+
+Start the service in one terminal. It listens on the loopback interface and stays running when a client exits.
+
+```sh
+barista serve
+```
+
+In a second terminal, import a supported local model and start a chat. After leaving the chat, inspect the service and unload the model.
+
+```sh
+barista import ./model.gguf --as local-8b
+barista run local-8b
+barista ps              # Show the resident model and current activity
+barista stop local-8b   # Free memory and keep the installed file
+barista list            # Show installed models, including unloaded ones
+```
+
+Applications will use the same local HTTP service. The planned OpenAI-compatible subset covers `GET /v1/models`, `POST /v1/completions` and `POST /v1/chat/completions`. Barista-specific operations such as importing a model, inspecting the queue and cancelling a request use `/barista/v1`.
+
+## How serving works
+
+Barista manages the local model catalog, request queue and host memory budget. An import assigns a name to a model identified by its SHA-256 digest. Each accepted request pins a revision, so changing the name’s target while a request waits cannot change which weights it will use.
+
+The first release targets one resident model and one active generation at a time. A bounded queue serves waiting requests in arrival order. Inside the server, ExpressoInference handles prompt rendering, tokenization, sampling and GPU execution. If a client disconnects during generation, Barista requests cancellation and waits for the engine to confirm release before starting the next request.
+
+## Roadmap
+
+| Phase | Planned outcome |
+| --- | --- |
+| B0–B1 | Verify a direct engine run and build a local model catalog that survives an offline restart. |
+| B2 | Return a text completion from the CLI, then serve a second request using the same loaded weights. |
+| B3 | Add interactive chat, live streaming, cancellation and receipts recording the model, engine build and effective settings. |
+| B4 | Ship the CLI and local server as 1.0 after checking numerical equivalence with direct engine runs, client behaviour and service overhead. |
+| B5 | Add an optional desktop client for the same service. |
+| B6–B8 | Extend the released service with verified downloads and rollback (B6), concurrent execution (B7), and native packaging and dedicated-host deployment (B8), as their prerequisites are met. |
+
+## Design documents
+
+- Product scope, local workflows and the division of responsibilities between Barista and ExpressoInference. [Approved concept](docs/concepts/Barista-Concept.md)
+- Process boundaries, model storage, request lifecycle and HTTP contracts. [Architecture proposal](docs/architecture/Barista-Architecture.md)
+- Milestones, engine dependencies and release acceptance criteria. [Phase roadmap](docs/roadmap/Barista-Roadmap.md)
