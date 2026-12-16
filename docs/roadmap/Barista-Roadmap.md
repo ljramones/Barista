@@ -51,7 +51,7 @@ Keep a small report per phase under `docs/gates/` with exact revisions, commands
 
 ## B9. Protect model imports before B4
 
-Barista owns the admission adapter and its recovery tests. Assign one Barista session to edit it. Cupping supplies the S0 report contract and small labelled reports with expected consumer outcomes, qualifies the evidence in S1–S4 and delivers the pinned scanner at S5. S5.3 and S5.4 track this same Barista change. [Cupping roadmap](https://github.com/ljramones/Cupping/blob/main/docs/roadmap/Cupping-Roadmap.md)
+The aligned roadmaps govern cross-repository ownership. Barista owns B9 implementation, including the admission adapter and its recovery tests. Assign one Barista session to edit it. Cupping supplies the S0 report contract and small labelled reports with expected consumer outcomes, qualifies the evidence in S1–S4 and delivers the pinned scanner at S5. S5.3 and S5.4 track this same Barista change. [Cupping roadmap](https://github.com/ljramones/Cupping/blob/main/docs/roadmap/Cupping-Roadmap.md)
 
 1. **Stage and decide (S5.3).** Protect the staged bytes, retain the qualified-digest restriction, and validate the isolated worker’s report against the digest, required checks and intended use. Hold imports with missing required evidence and quarantine review findings. Only eligible bytes reach EI for independent validation. Atomically publish the alias, revision and admission receipt after inspection succeeds.
 2. **Recover and reassess (S5.4).** Interrupt a replacement before and after publication, restart offline, and verify the previous or new revision and receipt agree. Reassess legacy entries and check current policy for the pinned revision before serving queued requests or reusing resident weights. Run the same cases through CLI and HTTP.
@@ -96,15 +96,15 @@ Publish a versioned JVM distribution with checksums, configuration reference, CL
 | Q3. Client parity | Given identical prepared input, seed, effective settings and chunking, compare token IDs internally, text, finish reason and usage across direct, CLI and HTTP runs. Check streaming and complete results. |
 | Q4. Isolation | Force cancellation races, writer stalls, overflow, load failure and delayed or failed close. Verify one final result per request and no early reuse, leaked pins or cross-session output. |
 | Q5. Local controls | Test credentials, visibility, size limits, invalid options, bind address and log redaction. Reject operator calls made with an inference credential. |
-| Q6. Performance | Record the paired direct and served measurements below, with raw observations and the agreed tolerance. |
+| Q6. Performance | Pass when the median served/direct decode throughput ratio is ≥ 0.98 at 4K and ≥ 0.98 at 32K under the registered protocol. Retain raw paired observations. |
 
 Use one pinned scanner candidate, Barista build and EI bundle for joint B4/S6 checks. Link the canonical scan report, Barista admission decision and EI generation receipt by digest or stable ID. Record all three builds, GGUF SHA-256, scanner rules and profile, tokenizer, selected template, renderer and policy versions. Reference the same evidence from both projects. Record separate decisions for standalone scanner distribution, service admission and EI compatibility. The scanner can qualify on CPU while a service or hardware check is open.
 
 On compatible builds, run the direct reference, raw service comparison, streaming and cancellation, four frozen captures, then paired Q6. Record scan, import, startup and resident reuse costs separately. [B4 gate record](https://github.com/ljramones/Barista/blob/implementation/b0-b4/docs/gates/B4.md)
 
-### Proposed performance rule
+### Approved Q6 acceptance criterion
 
-Confirm the Q6 budget with Larry before B2 timing. The proposal is a median paired ratio of served to direct decode rates of at least 98% at both 4K and 32K. Interleave at least six unprofiled pairs per depth with the same build, model, settings, token counts and incremental engine path. Measure direct `generate` separately to expose any cost of switching to streaming.
+Larry Mitchell approved Q6 on 16 December 2026. For each matched pair, divide served decode throughput by direct decode throughput. Compute the median of those ratios separately at 4K and 32K. Both medians must reach 0.98. Interleave at least six unprofiled pairs per depth with the same build, model, settings, token counts and incremental engine path. Measure direct `generate` separately to expose any cost of switching to streaming.
 
 Use a fixed-seed fixture that yields 128 tokens. Compare first-to-last text delivery at the incremental callback and the loopback reader. Require matching token IDs and text. Count tokens from the engine, never from event counts. Flag delayed or buffered streams against the engine timeline.
 
