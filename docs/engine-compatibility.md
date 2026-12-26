@@ -19,13 +19,28 @@ All entries below apply to the exact JAR above. Public symbols were inspected wi
 | Usage and replay | `Session.lastGeneration()`, returned IDs, `numericMode()`, `loadTimes()` | Barista can report effective preview settings and counts. A complete upstream receipt needs the contract, kernel identity, effective sampling and execution details. |
 | Release | `Session.close()`, `LlamaModel.close()`, `kvUsage()` on owner | DirectReference checks idle page count and closure. Coordinator tests hold the slot during delayed close and fence execution on failure. Real release after cancellation remains open. |
 
-The approved Llama 3.1 8B Instruct Q4_K_M SHA-256 is `667b0c1932bc6ffc593ed1d03f895bf2dc8dc6df21db3042284a6f4416b06a29`. Run `python3 scripts/qualify-engine.py "$GGUF"` on the qualified M4 Max. It acquires the shared lock without waiting and records the direct result and measured profile under `target/qualification/`. Only a successful run writes a new profile. The 0.2.0 source checkout, the previously frozen captures and the upstream release reports provide comparison inputs. Barista’s phase evidence records its own runs.
+The approved Llama 3.1 8B Instruct Q4_K_M SHA-256 is `667b0c1932bc6ffc593ed1d03f895bf2dc8dc6df21db3042284a6f4416b06a29`. Run `python3 scripts/qualify-engine.py "$GGUF"` on the qualified M4 Max during a gap between the engine’s timing windows. B0–B2 use engine 0.2.0. Treat their speed figures as Barista qualification observations, incomparable with engine Phase 3 results. It acquires the shared lock without waiting and records the direct result and measured profile under `target/qualification/`. Only a successful run writes a new profile. The 0.2.0 source checkout, the previously frozen captures and the upstream release reports provide comparison inputs. Barista’s phase evidence records its own runs.
 
-The hardware command also accepts `--fixtures "$FIXTURES"` for the four immutable logit captures and `--package "$ZIP"` for the disposable server and CLI sequence. `scripts/engine-jars.sha256` pins the seven release runtime JARs. `scripts/frozen-captures.sha256` pins the two token ledgers and 28 position files. Verify the CPU-only tokenizer separately with the engine build in place:
+The hardware command also accepts `--fixtures "$FIXTURES"` for the four immutable logit captures and `--package "$ZIP"` for the disposable server and CLI sequence. For B1/B2, run outside the sandbox or grant IPv4 loopback binding. `scripts/engine-jars.sha256` pins the seven release runtime JARs. `scripts/frozen-captures.sha256` pins the two token ledgers and 28 position files. Verify the CPU-only tokenizer separately with the engine build in place:
 
 ```sh
 java --enable-native-access=ALL-UNNAMED -cp 'server/target/dependency/*' \
   scripts/qualification/TokenizerCheck.java "$GGUF"
 ```
 
-On a newer qualified engine, the recheck order is direct reference, raw service parity, streaming and cancellation, frozen captures, and the matched performance campaign. The Phase 5b server handoff and proposed Q6 target remain cross-project decisions.
+B3 has two pending upstream dependencies. **Engine 5b-1** supplies streaming, cancellation, the receipt and model inspection and estimation. ExpressoInference stops at the next step boundary, discards the ahead step and confirms release. Barista signals cancellation and waits for the engine’s confirmation. **Engine 5b-2**, with engine Phase 5, supplies chat rendering. Qualify raw streaming and cancellation independently of chat, then use the engine renderer for chat parity. Barista owns the server and B9 admission. Cupping supplies the scanner and qualification evidence. Q6 uses the approved paired throughput criterion. [B4 gate record](gates/B4.md)
+
+## EI 0.3.0 candidate comparison · 16 December 2026
+
+Checked the downloaded 0.3.0 release JAR and Maven ZIP against the release manifest. The JAR SHA-256 is `6ce367cdda344d67ef647a7f284f27ee2dbe4d805befa06261ecb53ddea4b7ab`, and the ZIP SHA-256 is `ff627ec48c938608438b74a4187a6bd1a4fc5651fc35e4a0605a34bec5d9a84c`. The existing adapter, direct runner and frozen-capture runner compiled against the candidate and its runtime (ML Kernels 0.2.1, DynamisGPU 2.1.0 and Vectrix 5.0.0). On the approved GGUF, the candidate tokenizer round-tripped the B2 prompt with vocabulary size 128256 and IDs `[128000, 791, 7928, 11841, 374]`. [EI release](https://github.com/ljramones/ExpressoInference/releases/tag/v0.3.0)
+
+The published session adds `admit(int)` and `lastReceipt()`. Its public `generate` overloads return complete token arrays. The 5b-1 committed stream and busy-generation cancellation and the 5b-2 renderer still require a later candidate. Repeat the CPU checks with `CANDIDATE_CP` pointing to the 0.3.0 release JAR and its runtime, and `CLASSES` to an empty output directory:
+
+```sh
+javac -cp "core/target/classes:$CANDIDATE_CP" -d "$CLASSES" \
+  expresso/src/main/java/org/dynamisengine/barista/expresso/{Binding.java,metal/*.java} \
+  scripts/qualification/{TokenizerCheck,FrozenCaptures}.java
+java --enable-native-access=ALL-UNNAMED -cp "$CLASSES:$CANDIDATE_CP" TokenizerCheck "$GGUF"
+```
+
+The 0.2.0 production pin stays in place pending direct and served hardware qualification. This candidate check collected no throughput or numerical parity observations.

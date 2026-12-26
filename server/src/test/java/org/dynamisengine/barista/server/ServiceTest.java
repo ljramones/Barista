@@ -98,7 +98,7 @@ class ServiceTest {
         x.output=new OutputStream(){
             public void write(int b)throws IOException{
                 engine.writerEntered.countDown();
-                try { if(!resume.await(3,TimeUnit.SECONDS)) throw new IOException("test timeout"); }
+                try { if(!resume.await(3,TimeUnit.SECONDS)) throw new IOException("test timeout"); x.bytes.write(b); }
                 catch(InterruptedException e) { throw new IOException(e); }
             }
         };
@@ -109,6 +109,12 @@ class ServiceTest {
             call("POST","/v1/completions","{\"model\":\"test\",\"prompt\":\"second\"}",keys.inference(),200);
         } finally { resume.countDown(); handler.join(3000); }
         assertFalse(handler.isAlive());
+        assertTrue(engine.events.contains("engine observed cancellation"));
+        assertTrue(x.body().contains("\"code\":\"slow_reader\""));
+        assertFalse(x.body().contains("[DONE]"));
+        String id=x.getResponseHeaders().getFirst("X-Request-ID");
+        assertEquals(Map.of("execution","cancelled","delivery","interrupted"),
+            queue.inspect(java.util.UUID.fromString(id),"inference",false));
     }
     @Test void serviceDoesNotEchoPromptsInErrors() {
         install();
