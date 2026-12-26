@@ -14,7 +14,8 @@ target.mkdir(exist_ok=True)
 archive = target / (name + ".zip")
 files = {"bin/barista": root / "bin/barista", "README.md": root / "docs/cli.md",
          "docs/engine-compatibility.md": root / "docs/engine-compatibility.md",
-         "docs/qualification.md": root / "docs/gates/B4.md"}
+         "docs/qualification.md": root / "docs/gates/B4.md",
+         "docs/admission.md": root / "docs/gates/B9.md"}
 for module in ["cli", "server"]:
     folder = root / module / "target"
     jars = list((folder / "dependency").glob("*.jar")) + [folder / f"{module}-{version}.jar"]
@@ -27,14 +28,14 @@ for module in ["cli", "server"]:
             if any("ScriptedEngine" in n or n.endswith(".gguf") for n in names):
                 sys.exit(f"Unexpected test fixture in {jar.name}")
             if module == "cli" and any(n.startswith(("org/dynamisengine/nn/", "org/dynamisengine/gpu/", "javafx/",
-                    "org/dynamisengine/barista/server/", "org/dynamisengine/barista/expresso/")) for n in names):
+                    "org/dynamisengine/barista/server/", "org/dynamisengine/barista/expresso/", "org/dynamisengine/cupping/")) for n in names):
                 sys.exit(f"Unexpected CLI dependency {jar.name}")
-locks = root / "scripts/engine-jars.sha256"
-for line in locks.read_text().splitlines():
-    digest, filename = line.split()
-    jar = files.get("lib/server/" + filename)
-    if jar is None or hashlib.sha256(jar.read_bytes()).hexdigest() != digest:
-        sys.exit(f"Missing or unexpected engine runtime: {filename}")
+for manifest in ("engine-jars.sha256", "cupping-jars.sha256"):
+    for line in (root / "scripts" / manifest).read_text().splitlines():
+        digest, filename = line.split()
+        jar = files.get("lib/server/" + filename)
+        if jar is None or hashlib.sha256(jar.read_bytes()).hexdigest() != digest:
+            sys.exit(f"Missing or unexpected server dependency: {filename}")
 with zipfile.ZipFile(files[f"lib/server/expresso-{version}.jar"]) as jar:
     if "org/dynamisengine/barista/expresso/metal/MetalEngine.class" not in jar.namelist():
         sys.exit("Missing real engine adapter")
@@ -47,6 +48,7 @@ with zipfile.ZipFile(tmp, "w") as z:
         contents = source.read_bytes()
         if dest == "README.md":
             contents = contents.replace(b"](engine-compatibility.md)", b"](docs/engine-compatibility.md)")
+            contents = contents.replace(b"](gates/B9.md)", b"](docs/admission.md)")
         z.writestr(info, contents, compress_type=zipfile.ZIP_DEFLATED)
 tmp.replace(archive)
 digest = hashlib.sha256(archive.read_bytes()).hexdigest()

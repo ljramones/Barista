@@ -57,6 +57,10 @@ public interface Engine {
     }
     interface Session extends AutoCloseable {
         void prepare(Input input) throws Exception;
+        /**
+         * The engine observes a cancellation request at the next step boundary, discards the
+         * ahead step and delivers only committed text. Successful session close confirms release.
+         */
         Result generate(BooleanSupplier cancelled, Consumer<String> committedText) throws Exception;
     }
 }

@@ -23,7 +23,8 @@ public final class Main {
         System.setProperty("jdk.httpserver.maxConnections", Integer.toString(settings.connections()));
         System.setProperty("sun.net.httpserver.maxReqHeaderSize", "16384");
         Path home = Wire.home();
-        try (var catalog = new Catalog(home, settings.maxImport(), settings.diskReserve());
+        try (var catalog = new Catalog(home, settings.maxImport(), settings.diskReserve(),
+                org.dynamisengine.barista.store.WorkerAdmission.configured(System.getenv()));
              var coordinator = new Coordinator(catalog, engine, settings.limits());
              var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var credentials = Credentials.load(home);

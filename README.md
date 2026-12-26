@@ -2,11 +2,11 @@
 
 Barista is a Java 25 service in development for running language models locally with ExpressoInference. A developer can import a GGUF model once, try it in a terminal, then point an application at the same running service. The server keeps the model in memory between requests, and each request gets a fresh inference session.
 
-**Project status.** The development build contains the CLI, local HTTP service, durable catalog and an adapter for ExpressoInference 0.2.0. Software tests exercise request handling and cleanup. Hardware, loopback transport and release qualification remain open. The pinned engine supports blocking text generation. Chat and live streaming require additional engine capabilities. [Implementation status](docs/implementation-status.md)
+**B9 admission is in local development. B0–B4 hardware qualification is pending.** The CLI and local server are packaged against ExpressoInference 0.2.0 for the B0–B2 raw-text checks. B3 streaming and cancellation await engine 5b-1. Chat awaits 5b-2 with engine Phase 5. [Implementation status](docs/implementation-status.md)
 
 ## Build and verify
 
-Use JDK 25 and the Maven wrapper. The default build runs software tests using isolated temporary stores. The engine build requires the verified release bundles in the local Maven repository.
+Use JDK 25 and the Maven wrapper. The B9 branch uses Cupping’s pinned S5 scanner candidate. Install its library in the Maven repository used for the build. The default build runs software tests using isolated temporary stores. The engine build also requires the verified release bundles in the local Maven repository. [B9 build and qualification](docs/gates/B9.md)
 
 ```sh
 ./mvnw clean verify
