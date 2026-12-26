@@ -26,6 +26,7 @@ public final class Coordinator implements AutoCloseable {
         private final long bytes, accepted = System.nanoTime();
         private volatile long started, firstOutput;
         private long emittedBytes;
+        private volatile Problem streamFailure;
         private volatile String state = "queued", delivery = "pending";
         private Job(UUID id, String caller, Models.Pin pin, Engine.Input input, long bytes) {
             this.id = id; this.caller = caller; this.pin = pin; this.input = input; this.bytes = bytes;
@@ -34,19 +35,8 @@ public final class Coordinator implements AutoCloseable {
         public String state() { return state; }
         public String delivery() { return delivery; }
         public void delivered(boolean success) { delivery = success ? "complete" : "interrupted"; }
-        private void emit(String text) {
-            if (cancelled.get()) throw cancelled();
-            if (firstOutput == 0) firstOutput = System.nanoTime();
-            if (text.length() > 4 * 1024 * 1024) throw new Problem("output_limit", "Output exceeds byte limit");
-            emittedBytes += text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-            if (emittedBytes > 4 * 1024 * 1024L) {
-                cancelled.set(true);
-                throw new Problem("output_limit", "Output exceeds byte limit");
-            }
-            if (input.stream() && !deltas.offer(text)) {
-                cancelled.set(true);
-                throw new Problem("slow_reader", "Output buffer full");
-            }
+        public void checkStreamDelivery() {
+            if (streamFailure != null) throw streamFailure;
         }
         private static Problem cancelled() { return new Problem("cancelled", "Request cancelled"); }
     }
@@ -85,6 +75,7 @@ public final class Coordinator implements AutoCloseable {
         }
         Models.Pin pin = models.pin(alias);
         try {
+            pin.authorize(engine.build(),input.chat());
             var profile = pin.revision().profile();
             if (drains.containsKey(profile)) throw new Problem("conflict", "Model is draining");
             if (profile.peakBytes() > limits.memoryBytes) throw new Problem("busy", "Model exceeds memory budget");
@@ -134,11 +125,10 @@ public final class Coordinator implements AutoCloseable {
     }
     public synchronized CompletableFuture<Void> stop(String alias) {
         if (!ready || closing) throw new Problem("unavailable", "Engine unavailable");
-        try (var pin = models.pin(alias)) {
-            var future = drains.computeIfAbsent(pin.revision().profile(), p -> new CompletableFuture<>());
-            notifyAll();
-            return future;
-        }
+        var profile = models.lookup(alias).profile();
+        var future = drains.computeIfAbsent(profile, p -> new CompletableFuture<>());
+        notifyAll();
+        return future;
     }
     public synchronized Map<String,Object> status() {
         var pin = resident;
@@ -201,12 +191,30 @@ public final class Coordinator implements AutoCloseable {
         drains.clear();
         notifyAll();
     }
+    private void acceptCommittedText(Job job, String text) {
+        if (job.firstOutput == 0) job.firstOutput = System.nanoTime();
+        if (!job.input.stream() || job.streamFailure != null) return;
+
+        long remaining = 4 * 1024 * 1024L - job.emittedBytes;
+        int bytes = text.length() > remaining ? -1 : text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        if (bytes < 0 || bytes > remaining) {
+            job.streamFailure = new Problem("output_limit", "Output exceeds byte limit");
+        } else if (!job.deltas.offer(text)) {
+            job.streamFailure = new Problem("slow_reader", "Output buffer full");
+        } else {
+            job.emittedBytes += bytes;
+            return;
+        }
+        synchronized (this) { cancel(job, job.streamFailure); }
+    }
     private void execute(Job job) {
         Engine.Session session = null;
         Engine.Result result = null;
         Throwable failure = null;
         try {
-            if (resident == null || !resident.revision().profile().equals(job.revision.profile())) {
+            if (resident == null || !resident.revision().profile().equals(job.revision.profile())
+                    || !resident.path().equals(job.pin.path())) {
+                job.pin.authorize(engine.build(), job.input.chat());
                 try { unload(); } catch (Exception e) { fence(); throw e; }
                 long loadStart = System.nanoTime();
                 loaded = engine.open(job.pin.path(), job.revision.profile());
@@ -214,13 +222,14 @@ public final class Coordinator implements AutoCloseable {
                 synchronized (this) { loads++; lastLoadNanos = System.nanoTime() - loadStart; }
             }
             if (job.cancelled.get()) throw Job.cancelled();
+            job.pin.authorize(engine.build(), job.input.chat());
             session = loaded.session();
             synchronized (this) { sessions++; }
             session.prepare(job.input);
             if (job.cancelled.get()) throw Job.cancelled();
             job.state = "running"; job.prepared.complete(null);
             long start = System.nanoTime();
-            result = session.generate(job.cancelled::get, job::emit);
+            result = session.generate(job.cancelled::get, text -> acceptCommittedText(job, text));
             if (result.text().length() > 4 * 1024 * 1024 || result.text().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 4 * 1024 * 1024)
                 throw new Problem("output_limit", "Output exceeds byte limit");
             synchronized (this) { lastRate = result.outputTokens() * 1e9 / Math.max(1, System.nanoTime() - start); }

@@ -4,7 +4,9 @@ This development package targets Java 25 on macOS arm64. Verify the ZIP with `sh
 
 ## Local setup
 
-For a disposable run, set `BARISTA_HOME` to a new private directory in both terminals. The default is `~/.barista`. To enable imports, first run the repository’s `python3 scripts/qualify-engine.py "$GGUF"` on the qualified machine and export `BARISTA_MEASURED_PROFILE` with the absolute path to the resulting `model.properties`. The profile is specific to the host, runtime, context and model measured. Ensure that the memory budget minus the safety reserve covers the profile.
+For a disposable run, set `BARISTA_HOME` to a new private directory in both terminals. The default is `~/.barista`. B9 requires a qualified isolated scanner profile for imports and for serving a catalog revision. The M4 Max worker profile is pending. Existing entries without current admission evidence need a fresh protected import. [B9 admission requirements](gates/B9.md)
+
+The engine also needs a measured profile. To produce it, run the repository’s `python3 scripts/qualify-engine.py "$GGUF"` on the qualified M4 Max during a gap between the engine’s timing windows under the shared GPU benchmark lock, then export `BARISTA_MEASURED_PROFILE` with the absolute path to the resulting `model.properties`. Real B1/B2 checks need loopback binding. Use a host terminal outside the sandbox or a sandbox granted that permission. The profile is specific to the host, runtime, context and model measured. Ensure that the memory budget minus the safety reserve covers the profile.
 
 ```sh
 bin/barista serve
@@ -22,7 +24,7 @@ bin/barista stop local-8b
 bin/barista list
 ```
 
-The CLI reads the discovery file written by the server. Closing the terminal client leaves the service running. A stop drains requests and unloads weights. `bin/barista rm local-8b --yes` removes an alias. `bin/barista cancel UUID` signals a request. Version 0.2.0 can cancel queued work. An active blocking generation must return before the owner can release its session. Chat, live streaming and active cooperative cancellation need additional engine capabilities. The client supports interactive chat, piped chat and SSE parsing for engines that qualify those operations.
+The CLI reads the discovery file written by the server. Closing the terminal client leaves the service running. A stop drains requests and unloads weights. `bin/barista rm local-8b --yes` removes an alias. `bin/barista cancel UUID` signals a request. Version 0.2.0 can cancel queued work. An active blocking generation must return before the owner can release its session. Live streaming and active cancellation depend on engine 5b-1. Chat rendering depends on 5b-2 with engine Phase 5. The client supports interactive chat, piped chat and SSE parsing for engines that qualify those operations.
 
 ## HTTP
 

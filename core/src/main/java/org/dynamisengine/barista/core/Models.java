@@ -7,7 +7,12 @@ public interface Models {
     interface Pin extends AutoCloseable {
         Revision revision();
         Path path();
+        default void authorize(String engine, boolean chat) {}
         @Override void close();
+    }
+    /** Resolve catalog metadata for management operations such as unload. */
+    default Revision lookup(String alias) {
+        try (Pin pin = pin(alias)) { return pin.revision(); }
     }
     Pin pin(String alias);
 }

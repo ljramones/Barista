@@ -19,7 +19,7 @@ class CatalogCrashTest {
     };
     @Test void abruptProcessExitBeforeAndAfterPublicationRecoversCompleteRevision() throws Exception {
         Path dir=tmp.resolve("private");
-        try (var store=new Catalog(dir,1024,0)) {
+        try (var store=new Catalog(dir,1024,0,TestAdmission.INSTANCE)) {
             store.install("model",new ByteArrayInputStream("old".getBytes()),null,inspectOnly);
         }
         for(String stage : new String[]{"staging","published"}) {
@@ -29,14 +29,14 @@ class CatalogCrashTest {
                 assertTrue(child.waitFor(10,TimeUnit.SECONDS));
                 assertEquals(0,child.exitValue());
             } finally { if(child.isAlive()) child.destroyForcibly(); }
-            try (var recovered=new Catalog(dir,1024,0);var pin=recovered.pin("model")) {
+            try (var recovered=new Catalog(dir,1024,0,TestAdmission.INSTANCE);var pin=recovered.pin("model")) {
                 assertEquals(stage.equals("staging")?"old":"replacement",Files.readString(pin.path()));
                 try(var staged=Files.list(dir.resolve("staging"))) { assertEquals(0,staged.count()); }
             }
         }
     }
     public static void main(String[] args) throws Exception {
-        try (var store=new Catalog(Path.of(args[0]),1024,0)) {
+        try (var store=new Catalog(Path.of(args[0]),1024,0,TestAdmission.INSTANCE)) {
             var bytes=new ByteArrayInputStream("replacement".getBytes()) {
                 @Override public int read(byte[] dest,int offset,int length) {
                     int count=super.read(dest,offset,length);

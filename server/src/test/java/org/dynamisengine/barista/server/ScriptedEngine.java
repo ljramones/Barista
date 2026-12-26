@@ -45,7 +45,13 @@ final class ScriptedEngine implements Engine {
                         if (!silentPrefill) text.accept(content);
                         if (extraChunks > 0) {
                             if (!writerEntered.await(2, TimeUnit.SECONDS)) throw new AssertionError("Writer did not start");
-                            for (int n = 0; n < extraChunks; n++) text.accept("x");
+                            for (int n = 0; n < extraChunks; n++) {
+                                if (cancel.getAsBoolean()) {
+                                    events.add("engine observed cancellation");
+                                    throw new Problem("cancelled", "Request cancelled");
+                                }
+                                text.accept("x");
+                            }
                         }
                         generating.countDown();
                         if (waitForCancel) {

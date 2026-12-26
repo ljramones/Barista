@@ -15,8 +15,9 @@ import static java.nio.file.StandardOpenOption.*;
 
 public final class Catalog implements Models, AutoCloseable {
     private static final ObjectMapper JSON = new ObjectMapper();
-    public record Snapshot(int format, long sequence, Map<String, Revision> aliases) {}
-    private final Path home, objects, staging;
+    public record Snapshot(int format, long sequence, Map<String, Revision> aliases, Map<String, Admission.Receipt> receipts) {}
+    private final Path home, objects, staging, reports, quarantine, decisions;
+    private final Admission admission;
     private final FileChannel lockChannel;
     private final FileLock lock;
     private final Map<String,Integer> pins = new HashMap<>();
@@ -28,9 +29,13 @@ public final class Catalog implements Models, AutoCloseable {
     private Set<String> recoveredOrphans = Set.of();
 
     public Catalog(Path home, long maxImport, long reserve) throws IOException {
-        this(home, maxImport, reserve, () -> home.toFile().getUsableSpace());
+        this(home, maxImport, reserve, Admission.disabled());
     }
-    Catalog(Path home, long maxImport, long reserve, LongSupplier free) throws IOException {
+    public Catalog(Path home, long maxImport, long reserve, Admission admission) throws IOException {
+        this(home, maxImport, reserve, () -> home.toFile().getUsableSpace(), admission);
+    }
+    Catalog(Path home, long maxImport, long reserve, LongSupplier free, Admission admission) throws IOException {
+        this.admission = Objects.requireNonNull(admission);
         this.home = home;
         this.maxImport = maxImport;
         this.reserve = reserve;
@@ -38,12 +43,18 @@ public final class Catalog implements Models, AutoCloseable {
         privateDirectory(home);
         objects = home.resolve("objects");
         staging = home.resolve("staging");
+        reports = home.resolve("reports");
+        quarantine = home.resolve("quarantine");
+        decisions = home.resolve("decisions");
         lockChannel = FileChannel.open(home.resolve("store.lock"), CREATE, WRITE, LinkOption.NOFOLLOW_LINKS);
         try {
             lock = lockChannel.tryLock();
             if (lock == null) throw new IOException("Another service owns this store");
             privateDirectory(objects);
             privateDirectory(staging);
+            privateDirectory(reports);
+            privateDirectory(quarantine);
+            privateDirectory(decisions);
             snapshot = recover();
         } catch (IOException | RuntimeException e) {
             lockChannel.close();
@@ -59,8 +70,9 @@ public final class Catalog implements Models, AutoCloseable {
     private Snapshot recover() throws IOException {
         Path file = home.resolve("catalog.json");
         Snapshot state = Files.exists(file) ? JSON.readValue(file.toFile(), Snapshot.class)
-            : new Snapshot(1, 0, Map.of());
-        if (state.format != 1 || state.sequence < 0) throw new IOException("Invalid catalog version");
+            : new Snapshot(2, 0, Map.of(), Map.of());
+        if (state.format == 1) state = new Snapshot(2,state.sequence,state.aliases,Map.of());
+        if (state.format != 2 || state.receipts == null || state.sequence < 0) throw new IOException("Invalid catalog version");
         Set<String> verified = new HashSet<>();
         for (var entry : state.aliases.entrySet()) {
             Revision rev = entry.getValue();
@@ -117,7 +129,26 @@ public final class Catalog implements Models, AutoCloseable {
             try {
                 String digest = stage(in, part);
                 if (expected != null && !digest.equals(expected)) throw Problem.invalid("Import checksum mismatch");
-                Engine.Profile profile = engine.inspect(part, digest);
+                Admission.Result inspection;
+                try {
+                    inspection = admission.inspect(part, digest, engine.build());
+                } catch (Exception ex) {
+                    retainDecision(alias,digest,"HOLD",null);
+                    throw ex;
+                }
+                var receipt = inspection.receipt();
+                if (receipt == null || !digest.equals(receipt.artifact()) || !engine.build().equals(receipt.engine()))
+                    throw Admission.unavailable();
+                retainReport(inspection);
+                retainDecision(alias,digest,inspection.decision().name(),receipt);
+                if (inspection.decision() != Admission.Decision.ADMIT) {
+                    if (inspection.decision() == Admission.Decision.QUARANTINE) {
+                        Files.move(part,quarantine.resolve(digest),ATOMIC_MOVE,REPLACE_EXISTING);
+                        sync(quarantine);
+                    }
+                    throw new Problem("unavailable","Model admission " + inspection.decision().name());
+                }
+                Engine.Profile profile = engine.inspect(inspection.protectedFile(), digest);
                 if (!digest.equals(profile.digest())) throw new IOException("Engine profile digest mismatch");
                 synchronized (this) {
                     healthy();
@@ -130,13 +161,40 @@ public final class Catalog implements Models, AutoCloseable {
                     var rev = new Revision(alias, Math.incrementExact(snapshot.sequence), profile);
                     var aliases = new HashMap<>(snapshot.aliases);
                     aliases.put(alias, rev);
-                    publish(new Snapshot(1, rev.version(), aliases));
+                    var receipts = new HashMap<>(snapshot.receipts);
+                    receipts.put(alias,receipt);
+                    publish(new Snapshot(2, rev.version(), aliases, receipts));
                     recoveredOrphans.remove(digest);
                     if (before != null) reclaim(before.profile().digest());
                     return rev;
                 }
             } finally { Files.deleteIfExists(part); }
         } finally { uploads.release(); }
+    }
+    // Evaluation history survives replacement. The catalog snapshot alone publishes an alias.
+    private void retainDecision(String alias, String digest, String outcome, Admission.Receipt receipt) throws IOException {
+        record Evaluation(String alias, String artifact, String outcome, String time, Admission.Receipt receipt) {}
+        Path tmp = Files.createTempFile(decisions,"evaluation-", ".tmp");
+        try {
+            Files.write(tmp,JSON.writeValueAsBytes(new Evaluation(alias,digest,outcome,
+                    java.time.Instant.now().toString(),receipt)));
+            sync(tmp);
+            Files.move(tmp,decisions.resolve(UUID.randomUUID()+".json"),ATOMIC_MOVE);
+            sync(decisions);
+        } finally { Files.deleteIfExists(tmp); }
+    }
+    private void retainReport(Admission.Result result) throws IOException {
+        byte[] bytes = result.report();
+        if (bytes == null || bytes.length > (8 << 20)) throw new IOException("Admission report limit");
+        String hash = HexFormat.of().formatHex(sha256().digest(bytes));
+        if (!hash.equals(result.receipt().report())) throw new IOException("Admission report mismatch");
+        Path tmp = Files.createTempFile(reports,"report-", ".tmp");
+        try {
+            Files.write(tmp,bytes);
+            sync(tmp);
+            Files.move(tmp,reports.resolve(hash),ATOMIC_MOVE,REPLACE_EXISTING);
+            sync(reports);
+        } finally { Files.deleteIfExists(tmp); }
     }
     private String stage(InputStream in, Path path) throws IOException {
         MessageDigest digest = sha256();
@@ -171,10 +229,12 @@ public final class Catalog implements Models, AutoCloseable {
         Revision old = lookup(alias);
         var next = new HashMap<>(snapshot.aliases);
         next.remove(alias);
-        publish(new Snapshot(1, Math.incrementExact(snapshot.sequence), next));
+        var receipts = new HashMap<>(snapshot.receipts);
+        receipts.remove(alias);
+        publish(new Snapshot(2, Math.incrementExact(snapshot.sequence), next, receipts));
         reclaim(old.profile().digest());
     }
-    private Revision lookup(String alias) {
+    @Override public synchronized Revision lookup(String alias) {
         healthy();
         validateAlias(alias);
         Revision rev = snapshot.aliases.get(alias);
@@ -184,11 +244,32 @@ public final class Catalog implements Models, AutoCloseable {
     public synchronized Pin pin(String alias) {
         Revision revision = lookup(alias);
         String digest = revision.profile().digest();
+        var receipt = snapshot.receipts.get(alias);
+        if (receipt == null || !digest.equals(receipt.artifact()) || receipt.report() == null || !receipt.report().matches("[0-9a-f]{64}"))
+            throw Admission.unavailable();
+        try {
+            Path report = reports.resolve(receipt.report());
+            int limit = 8 << 20;
+            if (!Files.isRegularFile(report, LinkOption.NOFOLLOW_LINKS) || Files.size(report) > limit)
+                throw Admission.unavailable();
+            try (var in = Files.newInputStream(report, LinkOption.NOFOLLOW_LINKS)) {
+                var evidence = in.readNBytes(limit + 1);
+                if (evidence.length > limit) throw Admission.unavailable();
+                admission.verifyStored(receipt, evidence);
+            }
+        }
+        catch (IOException e) { throw Admission.unavailable(); }
+        Path stored = objects.resolve(digest);
+        Path protectedPath = admission.authorize(stored,receipt,receipt.engine(),false);
         pins.merge(digest, 1, Integer::sum);
         return new Pin() {
             boolean closed;
             public Revision revision() { return revision; }
-            public Path path() { return objects.resolve(digest); }
+            public Path path() { return protectedPath; }
+            public void authorize(String engine, boolean chat) {
+                if (!protectedPath.equals(admission.authorize(stored,receipt,engine,chat)))
+                    throw Admission.unavailable();
+            }
             public void close() {
                 synchronized (Catalog.this) {
                     if (closed) return;

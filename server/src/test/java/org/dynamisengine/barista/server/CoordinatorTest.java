@@ -14,10 +14,11 @@ import static org.junit.jupiter.api.Assertions.*;
 class CoordinatorTest {
     @TempDir Path tmp;
     final ScriptedEngine e = new ScriptedEngine();
+    final TestAdmission admission = new TestAdmission();
     Catalog catalog;
     Coordinator queue;
     @BeforeEach void setup() throws Exception {
-        catalog = new Catalog(tmp.resolve("store"), 1000, 0);
+        catalog = new Catalog(tmp.resolve("store"), 1000, 0, admission);
         install("a", "fixture-A"); install("b", "fixture-B");
         start(Duration.ofSeconds(5));
     }
@@ -53,6 +54,39 @@ class CoordinatorTest {
         assertEquals("",queue.status().get("resident"));
         assertEquals(2,catalog.list().size());
     }
+    @Test void revokedQueuedRequestCannotReuseResidentWeights() throws Exception {
+        e.waitForCancel = true;
+        var active = submit("a","active");
+        assertTrue(e.generating.await(2,TimeUnit.SECONDS));
+        var queued = submit("a","waiting");
+        admission.permitted = false;
+        queue.cancel(active.id,active.caller,false);
+        var failure = assertThrows(ExecutionException.class, () -> queued.result.get(2,TimeUnit.SECONDS));
+        assertEquals("unavailable",assertInstanceOf(Problem.class,failure.getCause()).code());
+        assertEquals(1L,queue.status().get("sessions"));
+        assertThrows(Problem.class, () -> submit("a","new"));
+    }
+
+    @Test void operatorCanUnloadAfterEligibilityIsRevoked() throws Exception {
+        submit("a","first").result.get(2,TimeUnit.SECONDS);
+        admission.permitted = false;
+        queue.stop("a").get(2,TimeUnit.SECONDS);
+        assertEquals("",queue.status().get("resident"));
+        assertTrue(e.events.contains("unload"));
+        assertThrows(Problem.class, () -> submit("a","revoked"));
+    }
+
+    @Test void revocationDuringColdLoadPreventsSessionCreation() throws Exception {
+        e.holdLoad = true;
+        var job = submit("a","waiting for load");
+        assertTrue(e.loading.await(2,TimeUnit.SECONDS));
+        admission.permitted = false;
+        e.allowLoad.countDown();
+        var failure = assertThrows(ExecutionException.class, () -> job.result.get(2,TimeUnit.SECONDS));
+        assertEquals("unavailable",assertInstanceOf(Problem.class,failure.getCause()).code());
+        assertEquals(0L,queue.status().get("sessions"));
+    }
+
     @Test void failedCloseFencesQueuedWork() throws Exception {
         e.waitForCancel = true; e.failClose = true;
         var first = submit("a","one");

@@ -5,9 +5,12 @@ import csv
 import json
 import math
 import re
+from fractions import Fraction
 from pathlib import Path
 import statistics
 import sys
+
+TARGET = Fraction(98, 100)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("observations", type=Path)
@@ -33,23 +36,25 @@ for depth in [4096, 32768]:
                 sys.exit(f"{depth}: invalid digest for {key}")
             if not a[key] or a[key] != b[key] or a[key] != baseline[key]:
                 sys.exit(f"{depth}: unmatched {key} for pair {a['pair']}")
-        rates = {}
+        intervals = {}
         for row in [a, b]:
             if int(row["tokens"]) != 128 or row["profiled"] != "false" or row["incremental"] != "true":
                 sys.exit(f"{depth}: expected an unprofiled incremental 128-token observation")
             span = int(row["last_token_ns"]) - int(row["first_token_ns"])
             if span <= 0:
                 sys.exit(f"{depth}: invalid first-to-last interval")
-            rates[row["path"]] = 127 * 1e9 / span
+            intervals[row["path"]] = span
             if row["path"] == "served":
                 latencies.append(int(row["end_to_end_ns"]))
-        ratio = rates["served"] / rates["direct"]
+        # Both runs cover 127 intervals, so the rate ratio is the inverse span ratio.
+        ratio = Fraction(intervals["direct"], intervals["served"])
+        rates = {path: 127 * 1e9 / span for path, span in intervals.items()}
         ratios.append(ratio)
-        pairs.append(dict(pair=a["pair"], rates=rates, ratio=ratio))
+        pairs.append(dict(pair=a["pair"], rates=rates, ratio=float(ratio)))
     median = statistics.median(ratios)
-    results[depth] = dict(pairs=pairs, median_paired_ratio=median, proposed_target=0.98,
-                          meets_proposal=median >= 0.98, below_target_pairs=sum(r < 0.98 for r in ratios),
+    results[depth] = dict(pairs=pairs, median_paired_ratio=float(median), approved_target=float(TARGET),
+                          meets_target=median >= TARGET, below_target_pairs=sum(r < TARGET for r in ratios),
                           served_p95_ns=sorted(latencies)[math.ceil(.95*len(latencies))-1])
 print(json.dumps(results, indent=2))
-if not all(cell["meets_proposal"] for cell in results.values()):
+if not all(cell["meets_target"] for cell in results.values()):
     sys.exit(1)

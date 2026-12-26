@@ -2,7 +2,7 @@
 
 *Design proposal 0.1, 14 December 2026. Based on the approved Barista concept.*
 
-[Approved concept](Barista-Concept.md) and [phase roadmap](Barista-Roadmap.md)
+[Approved concept](../concepts/Barista-Concept.md) and [phase roadmap](../roadmap/Barista-Roadmap.md)
 
 **Build one local Java 25 service. Ship the CLI first.** The service embeds ExpressoInference and stays alive between commands. The CLI, applications and later desktop UI all use the same HTTP interface. A disconnect triggers cancellation while the service stays available.
 
@@ -23,7 +23,7 @@ A user starts `barista serve`, imports a local GGUF and runs a chat from another
 
 ## One server across two projects
 
-The [ExpressoInference roadmap](https://github.com/ljramones/ExpressoInference/blob/f4bb9d4826a7387d37b1446885ecc2282fe18636/docs/roadmap.md) currently puts an HTTP server in Phase 5b. Move that deliverable and its client tests to Barista. Keep Phase 5b as a joint compatibility milestone. ExpressoInference supplies execution capabilities, a direct reference runner and numerical fixtures. Barista supplies the public service, client and end-to-end evidence.
+The aligned roadmaps assign the HTTP server, clients, service tests and B9 model admission to Barista. ExpressoInference supplies the 5b-1 execution capabilities, the 5b-2 renderer, a direct reference and numerical fixtures. Cupping supplies the scanner and supporting qualification evidence. [Barista roadmap](../roadmap/Barista-Roadmap.md) · [ExpressoInference roadmap](https://github.com/ljramones/ExpressoInference/blob/main/docs/roadmap.md) · [Cupping roadmap](https://github.com/ljramones/Cupping/blob/main/docs/roadmap/Cupping-Roadmap.md)
 
 **Dependency direction.** Applications can still embed the engine directly. ExpressoInference has no dependency on Barista. The proposed split needs a corresponding roadmap change in the engine repository.
 
@@ -99,7 +99,7 @@ One coordinator serializes admission, queue changes, reference counts and termin
 | Queued | Authenticate, validate, pin the revision and reserve queue bytes. Expiry or cancellation here removes the entry and its pin without creating a session. |
 | Preparing | Take the only execution slot. Load if needed. Resolve the exact prompt length, validate capacity and reserve with the engine. Reject before committing a response on failure. |
 | Running | The owner emits ordered output to a bounded buffer. A separate writer delivers it. A full buffer, deadline or disconnect signals cancellation. |
-| Cancelling | Set a thread-safe signal that generation can observe while the owner is busy. Only the engine may stop in-flight work at a safe boundary. |
+| Cancelling | Set a thread-safe signal that generation can observe while the owner is busy. ExpressoInference stops at the next step boundary, discards the ahead step and confirms release. Barista retains the slot and reservation until that confirmation. |
 | Releasing | Close the session on its owner. Keep the slot and memory reservation until release is confirmed. An uncertain release disables new execution. |
 | Closed | Return the slot and pin after release. Track delivery separately so a slow writer cannot hold the slot. Record one outcome for each. |
 
@@ -201,6 +201,6 @@ If a build lacks public inspection or memory estimation, restrict the preview to
 
 ### What counts as live output
 
-Call a token committed only after the engine has accepted it for this request. A speculative candidate must never reach a client. Publish text when the detokenizer has a valid segment and the engine can rule out a pending stop sequence. On cancellation, discard any uncommitted suffix.
+Call a token committed only after the engine has accepted it for this request. A speculative candidate must never reach a client. Publish text when the detokenizer has a valid segment and the engine can rule out a pending stop sequence. ExpressoInference owns the ahead step and discards it on cancellation. Barista receives only committed output.
 
 The scripted adapter can simulate streaming for client tests. The release test requires committed deltas from the real engine and verifies cancellation before natural completion. Sending a completed array in small pieces fails this test.
