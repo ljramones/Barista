@@ -23,7 +23,7 @@ class LoopbackIT {
         var engine=new ScriptedEngine();
         engine.waitForCancel=true; engine.delayClose=true;
         var dir=tmp.resolve("data");
-        try(var catalog=new Catalog(dir,1024,0);
+        try(var catalog=new Catalog(dir,1024,0,TestAdmission.INSTANCE);
             var coordinator=new Coordinator(catalog,engine,cfg.limits());
             var executor=Executors.newVirtualThreadPerTaskExecutor();
             var client=HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build()) {

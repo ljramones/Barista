@@ -23,7 +23,7 @@ class CatalogTest {
         return c.install("alias",new ByteArrayInputStream(value.getBytes()),null,inspector);
     }
     @Test void atomicReplacementAndDeferredReclamation() throws Exception {
-        try(var store=new Catalog(tmp.resolve("data"),100,0)) {
+        try(var store=new Catalog(tmp.resolve("data"),100,0,TestAdmission.INSTANCE)) {
             var old=put(store,"one");
             var held=store.pin("alias");
             var newer=put(store,"two");
@@ -38,7 +38,7 @@ class CatalogTest {
     }
     @Test void interruptedImportAndDiskLimitLeaveCatalogIntact() throws Exception {
         Path dir=tmp.resolve("data");
-        try(var store=new Catalog(dir,100,0)) {
+        try(var store=new Catalog(dir,100,0,TestAdmission.INSTANCE)) {
             var old=put(store,"old");
             InputStream broken=new InputStream() { public int read() throws IOException { throw new IOException("Interrupted upload"); } };
             assertThrows(IOException.class,()->store.install("alias",broken,null,inspector));
@@ -47,11 +47,11 @@ class CatalogTest {
             assertThrows(Problem.class,()->store.install("alias",new ByteArrayInputStream(new byte[]{1}),"0".repeat(64),inspector));
             assertThrows(Problem.class,()->store.pin("../outside"));
             assertEquals(List.of(old),store.list());
-            assertThrows(java.nio.channels.OverlappingFileLockException.class,()->new Catalog(dir,100,0));
+            assertThrows(java.nio.channels.OverlappingFileLockException.class,()->new Catalog(dir,100,0,TestAdmission.INSTANCE));
         }
         Files.writeString(dir.resolve("staging/upload-abandoned.part"),"partial");
         Files.writeString(dir.resolve("objects/unreferenced"),"keep for review");
-        try(var reopened=new Catalog(dir,100,100,()->100L)) {
+        try(var reopened=new Catalog(dir,100,100,()->100L,TestAdmission.INSTANCE)) {
             assertThrows(Problem.class,()->put(reopened,"new"));
             assertFalse(Files.exists(dir.resolve("staging/upload-abandoned.part")));
             assertEquals(List.of("unreferenced"),reopened.recoveredOrphans());
@@ -61,10 +61,10 @@ class CatalogTest {
     }
     @Test void startupRejectsCorruptedReferencedBytes() throws Exception {
         Path dir=tmp.resolve("data");
-        try(var store=new Catalog(dir,100,0)) {
+        try(var store=new Catalog(dir,100,0,TestAdmission.INSTANCE)) {
             put(store,"old");
             try(var pin=store.pin("alias")) { Files.writeString(pin.path(),"bad"); }
         }
-        assertThrows(IOException.class,()->new Catalog(dir,100,0));
+        assertThrows(IOException.class,()->new Catalog(dir,100,0,TestAdmission.INSTANCE));
     }
 }

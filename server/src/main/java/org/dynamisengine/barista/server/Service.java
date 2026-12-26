@@ -144,6 +144,7 @@ final class Service implements HttpHandler {
                         heartbeat = System.nanoTime();
                     }
                 }
+                job.checkStreamDelivery();
                 event(out, JSON.writeValueAsString(completion.response(job, job.result.join(), "")));
                 event(out, "[DONE]");
             } else json(x, 200, completion.response(job, job.result.join(), ""));
